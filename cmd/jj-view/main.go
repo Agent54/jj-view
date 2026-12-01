@@ -93,6 +93,10 @@ func main() {
 	userDataDirFlag := flag.String("user-data-dir", "", "Path to user data directory for settings and state")
 	userConfigFlag := flag.String("user-config", "", "Path to custom user configuration JSON file")
 	noOpenFlag := flag.Bool("no-open", false, "Do not open browser automatically")
+	sessionTokenFlag := flag.String("session-token", "", "Explicit session token (overrides JJ_VIEW_SESSION_TOKEN and --session-token-file)")
+	sessionTokenFileFlag := flag.String("session-token-file", "", "Path to persist/reuse the generated session token across restarts (env: JJ_VIEW_SESSION_TOKEN_FILE)")
+	noAuthFlag := flag.Bool("no-auth", false, "Disable session token authentication (env: JJ_VIEW_NO_AUTH). Only use on loopback or behind an authenticating reverse proxy.")
+	publicURLFlag := flag.String("public-url", "", "Public base URL to print on startup, e.g. 'http://127.0.0.1:8087' (env: JJ_VIEW_PUBLIC_URL)")
 	allowedOriginsFlag := flag.String("allowed-origins", "", "Comma-separated extra browser origin hosts to accept, e.g. 'ui.example.com,*.proxy.example.com'. Loopback, the bound host and the request host are always accepted.")
 	versionFlag := flag.Bool("version", false, "Print version and exit")
 
@@ -190,22 +194,54 @@ func main() {
 		}
 	}
 
+	disableAuth, err := resolveDisableAuth(passedFlags["no-auth"], *noAuthFlag, os.Getenv(noAuthEnvVar))
+	if err != nil {
+		log.Fatalf("Invalid auth configuration: %v", err)
+	}
+
+	sessionToken, err := resolveSessionToken(sessionTokenOptions{
+		DisableAuth:   disableAuth,
+		ReloadToken:   reloadSessionToken,
+		FlagToken:     *sessionTokenFlag,
+		EnvToken:      os.Getenv(sessionTokenEnvVar),
+		FlagTokenFile: *sessionTokenFileFlag,
+		EnvTokenFile:  os.Getenv(sessionTokenFileEnvVar),
+	})
+	if err != nil {
+		log.Fatalf("Failed to resolve session token: %v", err)
+	}
+
+	publicURL := strings.TrimSpace(*publicURLFlag)
+	if publicURL == "" {
+		publicURL = strings.TrimSpace(os.Getenv(publicURLEnvVar))
+	}
+	publicPort, err := parsePublicPortEnv(os.Getenv(publicPortEnvVar))
+	if err != nil {
+		log.Fatalf("Invalid public URL configuration: %v", err)
+	}
+	if publicURL != "" {
+		if _, err := formatServerURL(serverURLOptions{PublicURL: publicURL}); err != nil {
+			log.Fatalf("Invalid public URL configuration: %v", err)
+		}
+	}
+
 	// Register signal handler before creating the server and printing the ready URL
 	// so callers or self-update callbacks that signal SIGHUP cannot race with setup.
 	sigChan := make(chan os.Signal, 1)
 	signal.Notify(sigChan, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
 
 	cfg := server.Config{
-		Host:              *hostFlag,
-		Port:              port,
-		RepoRoot:          absRepo,
-		SessionToken:      reloadSessionToken,
-		SidecarToken:      os.Getenv("ANTIGRAVITY_SIDECAR_UI_TOKEN"),
-		CSRFToken:         os.Getenv("ANTIGRAVITY_CSRF_TOKEN"),
-		Version:           version,
-		ReleaseAsset:      effectiveReleaseAsset(),
-		ExecutablePath:    execPath,
-		ReleasesURL:       effectiveUpdateURL(""),
+		Host:           *hostFlag,
+		Port:           port,
+		RepoRoot:       absRepo,
+		SessionToken:   sessionToken,
+		SidecarToken:   os.Getenv("ANTIGRAVITY_SIDECAR_UI_TOKEN"),
+		CSRFToken:      os.Getenv("ANTIGRAVITY_CSRF_TOKEN"),
+		DisableAuth:    disableAuth,
+		Version:        version,
+		ReleaseAsset:   effectiveReleaseAsset(),
+		ExecutablePath: execPath,
+		ReleasesURL:    effectiveUpdateURL(""),
 		OnReload: func() error {
 			sigChan <- syscall.SIGHUP
 			return nil
@@ -231,8 +267,22 @@ func main() {
 		}
 	}()
 
-	serverURL := fmt.Sprintf("http://%s:%d/?token=%s", *hostFlag, srv.Port(), srv.SessionToken())
-	fmt.Printf("\n  JJ View is running at:\n  %s\n\n", serverURL)
+	serverURL, err := formatServerURL(serverURLOptions{
+		PublicURL:    publicURL,
+		PublicPort:   publicPort,
+		Host:         *hostFlag,
+		BoundPort:    srv.Port(),
+		SessionToken: srv.SessionToken(),
+		DisableAuth:  disableAuth,
+	})
+	if err != nil {
+		log.Fatalf("Failed to format server URL: %v", err)
+	}
+	if disableAuth {
+		fmt.Printf("\n  JJ View is running at:\n  %s\n  (session token authentication disabled)\n\n", serverURL)
+	} else {
+		fmt.Printf("\n  JJ View is running at:\n  %s\n\n", serverURL)
+	}
 
 	if !noOpen {
 		go openBrowser(serverURL)

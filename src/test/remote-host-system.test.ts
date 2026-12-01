@@ -235,6 +235,61 @@ describe('RemoteHostSystem Unit Tests', () => {
             }
         });
 
+        it('omits token when __JJ_VIEW_CONFIG__.authDisabled is true even if sessionStorage has a stale token', () => {
+            const originalWindow = globalThis.window;
+            try {
+                const mockWindow = {
+                    __JJ_VIEW_CONFIG__: {
+                        authDisabled: true,
+                        port: 8080,
+                        repoRoot: '/repo',
+                    },
+                    location: {
+                        protocol: 'http:',
+                        host: '127.0.0.1:8087',
+                        hostname: '127.0.0.1',
+                        port: '8087',
+                        search: '',
+                    },
+                    sessionStorage: {
+                        getItem: () => 'stale-token',
+                        setItem: () => {},
+                        removeItem: () => {},
+                        clear: () => {},
+                        length: 1,
+                        key: () => 'jj_view_token',
+                    },
+                };
+                Object.defineProperty(globalThis, 'window', {
+                    value: mockWindow,
+                    configurable: true,
+                    writable: true,
+                });
+
+                let connectedUrl = '';
+                const fakeWs = new FakeDaemonTransport();
+                const host = new RemoteHostSystem({
+                    clientId: 'test-client-id',
+                    eventSourceFactory: (url: string) => {
+                        connectedUrl = url;
+                        return fakeWs;
+                    },
+                    fetch: fakeWs.fetch,
+                    reconnect: false,
+                    useWebSocket: false,
+                });
+
+                expect(connectedUrl).toBe('http://127.0.0.1:8087/api/events?clientId=test-client-id');
+                host.dispose();
+            } finally {
+                Object.defineProperty(globalThis, 'window', {
+                    value: originalWindow,
+                    configurable: true,
+                    writable: true,
+                });
+            }
+        });
+
         it('resolves session token from window.location.search when __JJ_VIEW_CONFIG__ has no token', () => {
             const originalWindow = globalThis.window;
             try {

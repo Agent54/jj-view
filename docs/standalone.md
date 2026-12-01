@@ -22,6 +22,10 @@ Every request to the daemon must carry that session token (as the `?token=` quer
 | `--user-data-dir <path>` | _(unset)_ | Directory for settings, UI state and credentials. When unset, settings are read from the platform config file: `$XDG_CONFIG_HOME/jj-view/config.json` or `~/.config/jj-view/config.json` on Linux/macOS, `%APPDATA%\jj-view\config.json` on Windows. |
 | `--user-config <file>` | `<user-data-dir>/config.json`, else the platform config file above | Settings JSON file. Keys are the extension's settings, with or without the `jj-view.` prefix (e.g. `"binaryPath"` or `"jj-view.binaryPath"`). |
 | `--no-open` | `false` | Do not open a browser on start. |
+| `--session-token <token>` | _(random)_ | Explicit session token (env: `JJ_VIEW_SESSION_TOKEN`). Overrides `--session-token-file`. |
+| `--session-token-file <path>` | _(unset)_ | File used to persist and reuse the generated session token across restarts (env: `JJ_VIEW_SESSION_TOKEN_FILE`). |
+| `--no-auth` | `false` | Disable session token authentication (env: `JJ_VIEW_NO_AUTH`). Only use on loopback or behind an authenticating reverse proxy. |
+| `--public-url <url>` | _(derived from bind host/port)_ | Public base URL printed on startup (env: `JJ_VIEW_PUBLIC_URL`), e.g. `http://127.0.0.1:8087` or `https://jj.example.com`. |
 | `--allowed-origins <list>` | _(empty)_ | Comma-separated extra browser origin hosts to accept, e.g. `ui.example.com,*.proxy.example.com`. A leading `*.` matches subdomains only. Loopback, the bound host and the request `Host` are always accepted, so this is only needed when the UI is reached through a reverse proxy that rewrites `Host`. |
 | `--version` | | Print the version and exit. |
 
@@ -41,10 +45,14 @@ docker compose up --build -d
 docker compose logs jj-view
 ```
 
-Open the token-bearing URL from the logs, replacing `0.0.0.0:8080` with
-`127.0.0.1:8087` and keeping the `?token=…` query. The token changes when the
-server restarts. On installations with the standalone Compose CLI, use
-`docker-compose` in place of `docker compose`.
+Open the URL printed in the logs (`http://127.0.0.1:8087/?token=…`), or open
+`http://127.0.0.1:8087/` and paste the token or startup URL into the prompt.
+By default, the generated session token is persisted in the `jj-view-data`
+volume (`/home/jj-view/.config/jj-view/session-token`) so it stays valid across
+container restarts and rebuilds. You can also supply a fixed token with
+`JJ_VIEW_SESSION_TOKEN`, or opt into no-auth mode with `JJ_VIEW_NO_AUTH=1` for
+localhost-only or reverse-proxy-authenticated setups. On installations with the
+standalone Compose CLI, use `docker-compose` in place of `docker compose`.
 
 Optional environment variables (also accepted in a local `.env` file):
 
@@ -52,6 +60,9 @@ Optional environment variables (also accepted in a local `.env` file):
 |---|---|---|
 | `JJ_VIEW_REPO` | `.` | Host repository mounted read/write at `/repo`. |
 | `JJ_VIEW_PORT` | `8087` | Localhost port for the web app. |
+| `JJ_VIEW_SESSION_TOKEN` | Empty | Explicit session token. Overrides the persisted token file in `jj-view-data`. |
+| `JJ_VIEW_NO_AUTH` | `false` | Set to `1` / `true` to disable session token auth (for loopback or authenticating reverse proxies). |
+| `JJ_VIEW_PUBLIC_URL` | `http://127.0.0.1:<JJ_VIEW_PORT>` | Base URL printed in container logs (e.g. a reverse-proxy URL). |
 | `HOST_UID`, `HOST_GID` | `501`, `20` | Host user/group owning repository files. |
 | `JJ_USER`, `JJ_EMAIL` | Empty | Identity for changes created by jj. |
 

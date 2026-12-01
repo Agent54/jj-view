@@ -30,6 +30,18 @@ func TestAuth_ActiveAuthToken(t *testing.T) {
 	if tok := srvSidecar.activeAuthToken(); tok != "sidecar-secret-456" {
 		t.Fatalf("expected sidecar token, got %q", tok)
 	}
+
+	// 3. Disabled auth returns empty token
+	srvNoAuth := &Server{
+		cfg: Config{
+			SessionToken: "session-secret-123",
+			SidecarToken: "sidecar-secret-456",
+			DisableAuth:  true,
+		},
+	}
+	if tok := srvNoAuth.activeAuthToken(); tok != "" {
+		t.Fatalf("expected empty token when DisableAuth is true, got %q", tok)
+	}
 }
 
 func TestAuth_AuthenticateRequest(t *testing.T) {
@@ -82,13 +94,13 @@ func TestAuth_AuthenticateRequest(t *testing.T) {
 			allowed: true,
 		},
 		{
-			name: "URL query param token",
-			req:  httptest.NewRequest(http.MethodGet, "/?token=session-token-xyz", nil),
+			name:    "URL query param token",
+			req:     httptest.NewRequest(http.MethodGet, "/?token=session-token-xyz", nil),
 			allowed: true,
 		},
 		{
-			name: "URL query param sidecar_token",
-			req:  httptest.NewRequest(http.MethodGet, "/?sidecar_token=sidecar-token-abc", nil),
+			name:    "URL query param sidecar_token",
+			req:     httptest.NewRequest(http.MethodGet, "/?sidecar_token=sidecar-token-abc", nil),
 			allowed: true,
 		},
 		{
@@ -119,6 +131,29 @@ func TestAuth_AuthenticateRequest(t *testing.T) {
 			allowed: false,
 		},
 		{
+			name:    "URL query param token with surrounding whitespace",
+			req:     httptest.NewRequest(http.MethodGet, "/?token=%20session-token-xyz%20", nil),
+			allowed: true,
+		},
+		{
+			name: "Unrelated Authorization Bearer header does not shadow valid query token",
+			req: func() *http.Request {
+				r := httptest.NewRequest(http.MethodGet, "/?token=session-token-xyz", nil)
+				r.Header.Set("Authorization", "Bearer upstream-proxy-jwt")
+				return r
+			}(),
+			allowed: true,
+		},
+		{
+			name: "Stale cookie does not shadow valid query token",
+			req: func() *http.Request {
+				r := httptest.NewRequest(http.MethodGet, "/?token=session-token-xyz", nil)
+				r.AddCookie(&http.Cookie{Name: "jj_view_token", Value: "stale-old-token"})
+				return r
+			}(),
+			allowed: true,
+		},
+		{
 			name:    "Missing token entirely",
 			req:     httptest.NewRequest(http.MethodGet, "/", nil),
 			allowed: false,
@@ -132,6 +167,11 @@ func TestAuth_AuthenticateRequest(t *testing.T) {
 				t.Fatalf("authenticateRequest() = %v, want %v", got, tc.allowed)
 			}
 		})
+	}
+
+	srvNoAuth := &Server{cfg: Config{DisableAuth: true}}
+	if !srvNoAuth.authenticateRequest(httptest.NewRequest(http.MethodGet, "/", nil)) {
+		t.Fatalf("authenticateRequest() should allow requests when DisableAuth is true")
 	}
 }
 

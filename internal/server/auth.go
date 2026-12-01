@@ -12,44 +12,51 @@ import (
 )
 
 // activeAuthToken returns the token used to authenticate sidecar / web client
-// requests: SidecarToken if non-empty, otherwise SessionToken.
+// requests: empty when auth is disabled, SidecarToken if non-empty, otherwise
+// SessionToken.
 func (s *Server) activeAuthToken() string {
+	if s.cfg.DisableAuth {
+		return ""
+	}
 	if s.cfg.SidecarToken != "" {
 		return s.cfg.SidecarToken
 	}
 	return s.cfg.SessionToken
 }
 
-func (s *Server) authenticateRequest(r *http.Request) bool {
-	var token string
-	if sidecarHeader := r.Header.Get("X-Sidecar-Token"); sidecarHeader != "" {
-		token = strings.TrimSpace(sidecarHeader)
-	}
-	if token == "" {
-		authHeader := r.Header.Get("Authorization")
-		if strings.HasPrefix(authHeader, "Bearer ") {
-			token = strings.TrimSpace(strings.TrimPrefix(authHeader, "Bearer "))
-		}
-	}
-	if token == "" {
-		if qToken := r.URL.Query().Get("token"); qToken != "" {
-			token = qToken
-		} else if qSidecar := r.URL.Query().Get("sidecar_token"); qSidecar != "" {
-			token = qSidecar
-		}
-	}
-	if token == "" {
-		if cookie, err := r.Cookie("jj_view_token"); err == nil {
-			token = cookie.Value
-		}
-	}
-	if token == "" {
+func (s *Server) tokenMatches(candidate string) bool {
+	candidate = strings.TrimSpace(candidate)
+	if candidate == "" {
 		return false
 	}
-	if subtle.ConstantTimeCompare([]byte(token), []byte(s.cfg.SessionToken)) == 1 {
+	if s.cfg.SessionToken != "" && subtle.ConstantTimeCompare([]byte(candidate), []byte(s.cfg.SessionToken)) == 1 {
 		return true
 	}
-	if s.cfg.SidecarToken != "" && subtle.ConstantTimeCompare([]byte(token), []byte(s.cfg.SidecarToken)) == 1 {
+	if s.cfg.SidecarToken != "" && subtle.ConstantTimeCompare([]byte(candidate), []byte(s.cfg.SidecarToken)) == 1 {
+		return true
+	}
+	return false
+}
+
+func (s *Server) authenticateRequest(r *http.Request) bool {
+	if s.cfg.DisableAuth {
+		return true
+	}
+	if s.tokenMatches(r.Header.Get("X-Sidecar-Token")) {
+		return true
+	}
+	if authHeader := r.Header.Get("Authorization"); strings.HasPrefix(authHeader, "Bearer ") {
+		if s.tokenMatches(strings.TrimPrefix(authHeader, "Bearer ")) {
+			return true
+		}
+	}
+	if s.tokenMatches(r.URL.Query().Get("token")) {
+		return true
+	}
+	if s.tokenMatches(r.URL.Query().Get("sidecar_token")) {
+		return true
+	}
+	if cookie, err := r.Cookie("jj_view_token"); err == nil && s.tokenMatches(cookie.Value) {
 		return true
 	}
 	return false
