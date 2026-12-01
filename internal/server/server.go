@@ -38,6 +38,7 @@ type Config struct {
 	SessionToken      string
 	SidecarToken      string
 	CSRFToken         string
+	DisableAuth       bool
 	Version           string
 	ReleaseAsset      string
 	ExecutablePath    string
@@ -77,7 +78,7 @@ type Server struct {
 
 // NewServer initializes a new Server.
 func NewServer(cfg Config) (*Server, error) {
-	if cfg.SessionToken == "" {
+	if !cfg.DisableAuth && cfg.SessionToken == "" {
 		tokenBytes := make([]byte, 32)
 		if _, err := rand.Read(tokenBytes); err != nil {
 			return nil, fmt.Errorf("failed to generate session token: %w", err)

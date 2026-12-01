@@ -46,4 +46,4 @@ USER 1000:1000
 WORKDIR /repo
 EXPOSE 8080
 ENTRYPOINT ["jj-view"]
-CMD ["--host=0.0.0.0", "--no-open", "--user-data-dir=/home/jj-view/.config/jj-view"]
+CMD ["--host=0.0.0.0", "--no-open", "--user-data-dir=/home/jj-view/.config/jj-view", "--session-token-file=/home/jj-view/.config/jj-view/session-token"]

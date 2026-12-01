@@ -242,6 +242,7 @@ declare global {
             port?: number;
             repoRoot?: string;
             csrfToken?: string;
+            authDisabled?: boolean;
         };
     }
 }
@@ -626,6 +627,9 @@ export class RemoteHostSystem implements HostSystem {
         }
         if (typeof window !== 'undefined') {
             const cfg = window.__JJ_VIEW_CONFIG__;
+            if (cfg?.authDisabled) {
+                return undefined;
+            }
             if (cfg?.sidecarToken) {
                 this._resolvedToken = cfg.sidecarToken;
                 this._persistToken(cfg.sidecarToken);

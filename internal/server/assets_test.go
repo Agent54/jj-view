@@ -270,4 +270,60 @@ func TestAssets_HandleIndex(t *testing.T) {
 	if !strings.Contains(cssRec.Body.String(), "token=session-secret") {
 		t.Errorf("codicon.css missing font token query: %s", cssRec.Body.String())
 	}
+
+	// 6. Browser HTML request without token receives 401 token bootstrap page and clears stale cookie
+	reqHTMLUnauth := httptest.NewRequest(http.MethodGet, "/", nil)
+	reqHTMLUnauth.Header.Set("Accept", "text/html,application/xhtml+xml")
+	reqHTMLUnauth.AddCookie(&http.Cookie{Name: "jj_view_token", Value: "stale-token"})
+	recHTMLUnauth := httptest.NewRecorder()
+	srv.handleIndex(recHTMLUnauth, reqHTMLUnauth)
+	if recHTMLUnauth.Code != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated HTML GET / expected 401, got %d", recHTMLUnauth.Code)
+	}
+	if ct := recHTMLUnauth.Header().Get("Content-Type"); !strings.HasPrefix(ct, "text/html") {
+		t.Fatalf("expected text/html content type for browser 401, got %q", ct)
+	}
+	htmlUnauthBody := recHTMLUnauth.Body.String()
+	if !strings.Contains(htmlUnauthBody, "Unauthorized: missing or invalid session token") {
+		t.Errorf("expected error message in bootstrap page, got: %s", htmlUnauthBody)
+	}
+	if !strings.Contains(htmlUnauthBody, `id="token-form"`) {
+		t.Errorf("expected token bootstrap form in browser 401 page")
+	}
+	clearedCookie := false
+	for _, c := range recHTMLUnauth.Result().Cookies() {
+		if c.Name == "jj_view_token" && c.MaxAge < 0 {
+			clearedCookie = true
+		}
+	}
+	if !clearedCookie {
+		t.Errorf("expected stale jj_view_token cookie to be cleared on 401")
+	}
+
+	// 7. DisableAuth mode allows unauthenticated GET /, sets authDisabled in config, and omits token/cookie
+	srvNoAuth := &Server{
+		cfg: Config{
+			DisableAuth: true,
+			Port:        8080,
+			RepoRoot:    "/my/repo",
+		},
+		assetVersion: "v1.0.0-hash12345678",
+		fileServer:   http.FileServer(http.FS(web.FS)),
+	}
+	reqNoAuth := httptest.NewRequest(http.MethodGet, "/", nil)
+	recNoAuth := httptest.NewRecorder()
+	srvNoAuth.handleIndex(recNoAuth, reqNoAuth)
+	if recNoAuth.Code != http.StatusOK {
+		t.Fatalf("DisableAuth GET / expected 200, got %d", recNoAuth.Code)
+	}
+	noAuthBody := recNoAuth.Body.String()
+	if !strings.Contains(noAuthBody, `"authDisabled":true`) {
+		t.Errorf("expected authDisabled:true in injected config, got: %s", noAuthBody)
+	}
+	if strings.Contains(noAuthBody, "&token=") {
+		t.Errorf("did not expect &token= in asset URLs when auth is disabled")
+	}
+	if len(recNoAuth.Result().Cookies()) != 0 {
+		t.Errorf("expected no jj_view_token cookie when auth is disabled, got %v", recNoAuth.Result().Cookies())
+	}
 }

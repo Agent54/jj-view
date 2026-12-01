@@ -30,6 +30,10 @@ services:
     environment:
       JJ_USER: "${JJ_USER:-}"
       JJ_EMAIL: "${JJ_EMAIL:-}"
+      JJ_VIEW_SESSION_TOKEN: "${JJ_VIEW_SESSION_TOKEN:-}"
+      JJ_VIEW_NO_AUTH: "${JJ_VIEW_NO_AUTH:-}"
+      JJ_VIEW_PUBLIC_URL: "${JJ_VIEW_PUBLIC_URL:-}"
+      JJ_VIEW_PUBLIC_PORT: "${JJ_VIEW_PORT:-8087}"
     volumes:
       - type: bind
         source: ${JJ_VIEW_REPO:-.}
@@ -43,6 +47,7 @@ services:
       - --port=8080
       - --no-open
       - --user-data-dir=/home/jj-view/.config/jj-view
+      - --session-token-file=/home/jj-view/.config/jj-view/session-token
 
 volumes:
   jj-view-data: {}

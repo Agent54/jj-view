@@ -32,7 +32,7 @@ var versionedAssets = []string{
 }
 
 var (
-	cssURLRegex = regexp.MustCompile(`(?i)url\(\s*(?:"([^"]+)"|'([^']+)'|([^'")\s]+))\s*\)`)
+	cssURLRegex    = regexp.MustCompile(`(?i)url\(\s*(?:"([^"]+)"|'([^']+)'|([^'")\s]+))\s*\)`)
 	fontExtensions = map[string]bool{
 		".ttf":   true,
 		".woff":  true,
@@ -145,11 +145,12 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]any{
-		"status":  "ok",
-		"version": s.cfg.Version,
-		"build":   s.assetVersion,
-		"repo":    s.cfg.RepoRoot,
-		"sidecar": s.cfg.SidecarToken != "",
+		"status":       "ok",
+		"version":      s.cfg.Version,
+		"build":        s.assetVersion,
+		"repo":         s.cfg.RepoRoot,
+		"sidecar":      s.cfg.SidecarToken != "",
+		"authDisabled": s.cfg.DisableAuth,
 	})
 }
 
@@ -190,7 +191,7 @@ func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 			stat, statErr := file.Stat()
 			_ = file.Close()
 			if statErr == nil && !stat.IsDir() {
-				token := r.URL.Query().Get("token")
+				token := strings.TrimSpace(r.URL.Query().Get("token"))
 				if token == "" {
 					token = s.activeAuthToken()
 				}
@@ -230,14 +231,16 @@ func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 		r.URL.Query().Get("token") != "" ||
 		r.URL.Query().Get("sidecar_token") != ""
 
-	if s.cfg.SidecarToken != "" {
-		if hasExplicitToken && !s.authenticateRequest(r) {
-			http.Error(w, "Unauthorized: invalid session token", http.StatusUnauthorized)
+	if !s.cfg.DisableAuth {
+		if s.cfg.SidecarToken != "" {
+			if hasExplicitToken && !s.authenticateRequest(r) {
+				http.Error(w, "Unauthorized: invalid session token", http.StatusUnauthorized)
+				return
+			}
+		} else if !s.authenticateRequest(r) {
+			s.writeUnauthorizedIndex(w, r)
 			return
 		}
-	} else if !s.authenticateRequest(r) {
-		http.Error(w, "Unauthorized: missing or invalid session token", http.StatusUnauthorized)
-		return
 	}
 
 	content, err := web.FS.ReadFile("index.html")
@@ -249,9 +252,14 @@ func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 	activeToken := s.activeAuthToken()
 
 	configPayload := map[string]any{
-		"token":    activeToken,
 		"port":     s.cfg.Port,
 		"repoRoot": s.cfg.RepoRoot,
+	}
+	if activeToken != "" {
+		configPayload["token"] = activeToken
+	}
+	if s.cfg.DisableAuth {
+		configPayload["authDisabled"] = true
 	}
 	if s.cfg.SidecarToken != "" {
 		configPayload["sidecarToken"] = s.cfg.SidecarToken
@@ -299,14 +307,128 @@ func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 		html = strings.ReplaceAll(html, asset, asset+assetQuery)
 	}
 
-	http.SetCookie(w, &http.Cookie{
-		Name:     "jj_view_token",
-		Value:    activeToken,
-		Path:     "/",
-		HttpOnly: true,
-		SameSite: http.SameSiteLaxMode,
-	})
+	if activeToken != "" {
+		http.SetCookie(w, &http.Cookie{
+			Name:     "jj_view_token",
+			Value:    activeToken,
+			Path:     "/",
+			HttpOnly: true,
+			SameSite: http.SameSiteLaxMode,
+		})
+	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-cache, no-store, must-revalidate")
 	_, _ = w.Write([]byte(html))
+}
+
+const unauthorizedTokenPageHTML = `<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>JJ View — Session Token Required</title>
+<style>
+:root { color-scheme: light dark; }
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  min-height: 100vh;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  font-size: 14px;
+  line-height: 1.5;
+  background: Canvas;
+  color: CanvasText;
+}
+main {
+  width: min(440px, 100%);
+  padding: 24px;
+  border: 1px solid color-mix(in srgb, CanvasText 16%, transparent);
+  border-radius: 8px;
+}
+h1 { margin: 0 0 8px; font-size: 18px; }
+p { margin: 0 0 16px; opacity: 0.85; }
+label { display: block; margin-bottom: 6px; font-weight: 500; }
+input {
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid color-mix(in srgb, CanvasText 24%, transparent);
+  border-radius: 6px;
+  font: inherit;
+  background: Field;
+  color: FieldText;
+}
+button {
+  margin-top: 12px;
+  padding: 8px 14px;
+  border: 0;
+  border-radius: 6px;
+  font: inherit;
+  font-weight: 500;
+  cursor: pointer;
+  background: AccentColor;
+  color: AccentColorText;
+}
+</style>
+</head>
+<body>
+<main>
+  <h1>Session Token Required</h1>
+  <p>Unauthorized: missing or invalid session token. Paste the session token or startup URL from the server logs to continue.</p>
+  <form id="token-form" method="GET" action="/">
+    <label for="token-input">Session token or startup URL</label>
+    <input id="token-input" name="token" type="password" placeholder="Paste token or http://.../?token=..." autocomplete="off" autofocus required>
+    <button type="submit">Continue</button>
+  </form>
+</main>
+<script>
+(function () {
+  var form = document.getElementById('token-form');
+  var input = document.getElementById('token-input');
+  if (!form || !input) return;
+  form.addEventListener('submit', function (event) {
+    event.preventDefault();
+    var raw = (input.value || '').trim();
+    if (!raw) return;
+    var extracted = raw;
+    try {
+      if (/^https?:\/\//i.test(raw)) {
+        var parsed = new URL(raw);
+        extracted = (parsed.searchParams.get('token') || parsed.searchParams.get('sidecar_token') || raw).trim();
+      } else if (raw.indexOf('token=') !== -1) {
+        var qs = raw.charAt(0) === '?' ? raw.slice(1) : raw.slice(raw.indexOf('token='));
+        extracted = (new URLSearchParams(qs).get('token') || raw).trim();
+      }
+    } catch (_) {}
+    var next = new URL(window.location.href);
+    next.searchParams.set('token', extracted);
+    window.location.assign(next.toString());
+  });
+})();
+</script>
+</body>
+</html>
+`
+
+func (s *Server) writeUnauthorizedIndex(w http.ResponseWriter, r *http.Request) {
+	if _, err := r.Cookie("jj_view_token"); err == nil {
+		http.SetCookie(w, &http.Cookie{
+			Name:     "jj_view_token",
+			Value:    "",
+			Path:     "/",
+			MaxAge:   -1,
+			HttpOnly: true,
+			SameSite: http.SameSiteLaxMode,
+		})
+	}
+	if strings.Contains(r.Header.Get("Accept"), "text/html") {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-cache, no-store, must-revalidate")
+		w.WriteHeader(http.StatusUnauthorized)
+		_, _ = w.Write([]byte(unauthorizedTokenPageHTML))
+		return
+	}
+	http.Error(w, "Unauthorized: missing or invalid session token", http.StatusUnauthorized)
 }
