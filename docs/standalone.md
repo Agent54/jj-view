@@ -31,15 +31,22 @@ Every request to the daemon must carry that session token (as the `?token=` quer
 
 ## Docker Compose
 
-The root `docker-compose.yaml` builds the standalone web app and includes Git
-and jj. Like the `../darc-code` VS Code server setup, it maps the host UID/GID,
-initializes persistent volume permissions, and publishes only on localhost.
-It uses port **8087** by default so both servers can run alongside each other.
+The root `docker-compose.yaml` builds the standalone web app on `ubuntu:26.04`
+with Git and Jujutsu (`jj` 0.47.1), runs unprivileged as `jj-view` (UID/GID
+`1000:1000`) with `cap_drop: [ALL]` and `no-new-privileges:true`, and publishes
+only on localhost port **8087** by default.
+
+Unlike Xe agent harnesses (which only mount `/workspace`), `jj-view` mounts both
+the VM-local workspaces directory and the Compose stacks directory so you can
+use either `/workspace` or `/stacks` (or a repository inside either) as the base
+path:
+
+- `${XE_WORKSPACES_PATH:-/storage/workspaces}` → `/workspace` (default `--repo`)
+- `${STACKS_PATH:-..}` → `/stacks`
 
 From this checkout, using your intended Docker context:
 
 ```bash
-HOST_UID=$(id -u) HOST_GID=$(id -g) \
 JJ_USER="Your Name" JJ_EMAIL="you@example.com" \
 docker compose up --build -d
 docker compose logs jj-view
@@ -58,20 +65,25 @@ Optional environment variables (also accepted in a local `.env` file):
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `JJ_VIEW_REPO` | `.` | Host repository mounted read/write at `/repo`. |
+| `JJ_VIEW_REPO` | `/workspace` | Container base path passed to `--repo` (e.g. `/workspace`, `/workspace/<repo>`, `/stacks`, or `/stacks/<repo>`). |
+| `XE_WORKSPACES_PATH` | `/storage/workspaces` | VM-local workspaces directory mounted read/write at `/workspace`. |
+| `STACKS_PATH` | `..` | Compose stacks directory mounted at `/stacks`. |
 | `JJ_VIEW_PORT` | `8087` | Localhost port for the web app. |
 | `JJ_VIEW_SESSION_TOKEN` | Empty | Explicit session token. Overrides the persisted token file in `jj-view-data`. |
 | `JJ_VIEW_NO_AUTH` | `false` | Set to `1` / `true` to disable session token auth (for loopback or authenticating reverse proxies). |
 | `JJ_VIEW_PUBLIC_URL` | `http://127.0.0.1:<JJ_VIEW_PORT>` | Base URL printed in container logs (e.g. a reverse-proxy URL). |
-| `HOST_UID`, `HOST_GID` | `501`, `20` | Host user/group owning repository files. |
 | `JJ_USER`, `JJ_EMAIL` | Empty | Identity for changes created by jj. |
 
-Choose a repository with its own `.jj/repo` directory. A linked jj workspace
-or Git worktree can refer to metadata outside the mounted directory and needs
-additional mounts at those paths. Host-global jj/Git configuration and SSH
+Choose a repository with its own `.jj/repo` directory, or point `JJ_VIEW_REPO`
+at `/workspace` or `/stacks` to discover repositories underneath it. A linked jj
+workspace or Git worktree can refer to metadata outside the repository directory;
+keeping both `/workspace` and `/stacks` mounted lets linked checkouts under
+those trees resolve cleanly. Host-global jj/Git configuration and SSH
 credentials are not mounted automatically; configure them inside the container
 if needed. App settings and credentials, plus any container user configuration,
-persist in the `jj-view-data` volume.
+persist in the `jj-view-data` volume (owned by `1000:1000`; if upgrading from an
+earlier host-UID volume, recreate it with `docker compose down -v` or `chown` it
+to `1000:1000`).
 
 Rebuild with `docker compose up --build -d` after source changes. Stop with
 `docker compose down`; this preserves the data volume.
