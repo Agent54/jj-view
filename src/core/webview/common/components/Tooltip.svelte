@@ -4,6 +4,7 @@
 -->
 <script lang="ts">
 import type { Snippet } from 'svelte';
+import { tooltipTop } from '../tooltip-position';
 import { tooltipTiming } from '../tooltip-timing';
 
 interface Props {
@@ -68,7 +69,7 @@ $effect(() => {
         const bounds = tip.getBoundingClientRect();
         const x = usePointerPosition && pointerX !== undefined ? pointerX : rect.left;
         tip.style.left = `${Math.max(8, Math.min(x, window.innerWidth - bounds.width - 8))}px`;
-        tip.style.top = `${rect.top - bounds.height - 6 >= 8 ? rect.top - bounds.height - 6 : rect.bottom + 6}px`;
+        tip.style.top = `${tooltipTop(rect.top, rect.bottom, bounds.height, window.innerHeight)}px`;
     }
 
     function schedule(): void {

@@ -154,6 +154,34 @@ test('tooltips stay immediate between buttons and reset after an idle interval',
     await expect(tooltip).toHaveCount(0);
 });
 
+test('tall graph dot tooltips stay inside the viewport', async ({ page, server, testRepo }) => {
+    testRepo.writeFile('feature.txt', 'feature\n');
+    const body = Array.from({ length: 30 }, (_, index) => `Line ${index + 1} of a long description`).join('\n');
+    testRepo.describe(`Tall commit\n\n${body}`);
+    const tallCommit = testRepo.getCommitId('@');
+    testRepo.new();
+    await page.setViewportSize({ width: 1280, height: 600 });
+    await page.goto(server.serverUrl);
+    await waitForScmReady(page);
+
+    const dot = await page.locator(`.graph-svg [data-commit-id="${tallCommit}"]`).boundingBox();
+    if (!dot) {
+        throw new Error('Expected a visible graph dot');
+    }
+    await page.mouse.move(dot.x + dot.width / 2, dot.y + dot.height / 2);
+    const tooltip = page.getByRole('tooltip');
+    await expect(tooltip).toContainText('Line 30 of a long description');
+    const bounds = await tooltip.boundingBox();
+    if (!bounds) {
+        throw new Error('Expected a visible tooltip');
+    }
+    expect(bounds.height).toBeGreaterThan(dot.y - 14);
+    expect(bounds.height).toBeGreaterThan(600 - dot.y - dot.height - 14);
+    expect(bounds.y).toBeGreaterThanOrEqual(8);
+    expect(bounds.y + bounds.height).toBeLessThanOrEqual(600 - 8);
+    await page.screenshot({ path: path.join(ARTIFACT_DIR, 'graph-tooltip-tall.png') });
+});
+
 test('graph dot tooltips use readable theme colors and label empty and immutable commits', async ({
     page,
     server,
